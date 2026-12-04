@@ -75,6 +75,8 @@ input{font:inherit}
 .feed-top{position:sticky;top:0;z-index:6;background:var(--bg);border-bottom:1px solid var(--border)}
 .feed-head{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:0 22px;height:var(--head-h)}
 .h-left{display:flex;align-items:baseline;gap:10px}
+.h-right{display:flex;align-items:center;gap:8px}
+.m-switch{display:none;align-items:center;gap:5px;padding:5px 11px;border:1px solid var(--border);border-radius:8px;color:var(--signal);text-decoration:none;font-size:12.5px;font-weight:600;flex:none;white-space:nowrap}
 .h-left h1{font-family:var(--serif);font-size:22px;font-weight:600;letter-spacing:.01em}
 .h-left .date-sub{font-family:var(--mono);font-size:12px;color:var(--muted);letter-spacing:.02em}
 .icon-btn{width:34px;height:34px;border-radius:9px;display:inline-flex;align-items:center;justify-content:center;color:var(--muted);border:1px solid var(--border);transition:background .15s,color .15s}
@@ -194,6 +196,7 @@ html[data-theme="dark"] .err-banner{background:#2A1010;border-color:#633;color:#
   .chip-tk.all .code{display:none}
   .chip-tk .badge{min-width:18px;height:16px;padding:0 5px;border-radius:8px;background:var(--signal-soft);color:var(--signal);font-family:var(--mono);font-size:10.5px;display:inline-flex;align-items:center;justify-content:center}
   .feed-head{padding:0 16px;height:56px}
+  .m-switch{display:inline-flex}
   .h-left h1{font-size:19px}
   .toolbar{padding:0 16px 12px}
   .groups{padding:8px 8px 56px}
@@ -230,7 +233,10 @@ html[data-theme="dark"] .err-banner{background:#2A1010;border-color:#633;color:#
     <div class="feed-top">
       <div class="feed-head">
         <div class="h-left"><h1>晨報</h1><span class="date-sub" id="date-sub"></span></div>
-        <button class="icon-btn" id="themeBtn" title="切換深淺色" aria-label="切換深淺色"></button>
+        <div class="h-right">
+          <a class="m-switch" href="https://newsroom-snowy.vercel.app/" title="切換到情報室">情 情報室</a>
+          <button class="icon-btn" id="themeBtn" title="切換深淺色" aria-label="切換深淺色"></button>
+        </div>
       </div>
       <div class="cat-tabs">
         <button class="cat-tab active" data-cat="stock">📈 股市</button>
