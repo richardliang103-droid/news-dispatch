@@ -1,0 +1,38 @@
+name: News audit SQL
+on:
+  pull_request:
+    paths: [news-audit.sql, .github/workflows/audit-test.yml]
+  push:
+    branches: [main]
+    paths: [news-audit.sql, .github/workflows/audit-test.yml]
+permissions:
+  contents: read
+jobs:
+  synthetic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test against isolated PostgreSQL fixtures
+        run: |
+          set -euo pipefail
+          sudo systemctl start postgresql
+          sudo -u postgres psql -X -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE anon;
+          CREATE ROLE authenticated;
+          CREATE TABLE news(source_type text, published timestamptz, ingested_at timestamptz);
+          CREATE TABLE news_events(article_id int);
+          CREATE TABLE daily_digest(digest_date date);
+          INSERT INTO news VALUES ('tech', now()-interval '3 days', now());
+          ALTER TABLE news ENABLE ROW LEVEL SECURITY;
+          CREATE POLICY readers ON news FOR SELECT TO anon USING (true);
+          GRANT SELECT ON news TO anon;
+          GRANT UPDATE(published) ON news TO authenticated;
+          SQL
+          sudo -u postgres psql -X -v ON_ERROR_STOP=1 -At -F '|' < news-audit.sql > results
+          grep -Fx 'news|anon|t|t|t|f|t|t|f|f|f|f' results
+          grep -Fx 'news|authenticated|t|t|t|f|t|f|t|f|f|f' results
+          grep -E '^tech\|1\|.*\|t$' results
+          grep -F 'news|ingested_at|' results
