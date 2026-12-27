@@ -15,3 +15,7 @@ jobs:
           node-version: 22
       - run: node --check js/ui.js
       - run: node js/local-state.test.mjs
+
+      - run: npm install --no-save --ignore-scripts playwright@1.56.1
+      - run: npx playwright install --with-deps chromium
+      - run: node js/tabs.test.mjs
