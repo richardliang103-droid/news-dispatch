@@ -171,36 +171,39 @@ function storedIdSet(key) {
   catch (e) { return new Set(); }
 }
 
-function writeIdSet(key, ids) {
-  try { localStorage.setItem(key, JSON.stringify([...ids])); } catch (e) {}
+// One key per article avoids a read/modify/write race between tabs.
+// Explicit 0 overrides favorites saved in the older aggregate list.
+function persist(key, id, enabled) {
+  try { localStorage.setItem(key + ":" + id, enabled ? "1" : "0"); }
+  catch { console.warn("無法保存本機閱讀狀態"); }
 }
 
-export function persistReadState(data) {
-  const ids = storedIdSet(LS_READ);
-  for (const d of data) {
-    const k = String(d.id);
-    if (d.read) ids.add(k); else ids.delete(k);
-  }
-  writeIdSet(LS_READ, ids);
+function flag(key, id, legacy) {
+  let value;
+  try { value = localStorage.getItem(key + ":" + id); }
+  catch { return legacy.has(String(id)); }
+  return value == null ? legacy.has(String(id)) : value === "1";
 }
 
-export function persistStarredState(data) {
-  const ids = storedIdSet(LS_STAR);
-  for (const d of data) {
-    const k = String(d.id);
-    if (d.starred) ids.add(k); else ids.delete(k);
-  }
-  writeIdSet(LS_STAR, ids);
+export function persistReadState(ids) {
+  for (const id of ids) persist(LS_READ, id, true);
+}
+
+export function persistStarredState(id, enabled) {
+  persist(LS_STAR, id, enabled);
+}
+
+export function isReadingKey(key) {
+  return key === null || [LS_READ, LS_STAR].some(k => key === k || key.startsWith(k + ":"));
 }
 
 export function applyLocalState(data) {
   const readIds = storedIdSet(LS_READ);
   const starIds = storedIdSet(LS_STAR);
-  data.forEach(d => {
-    const k = String(d.id);
-    d.read = readIds.has(k);
-    d.starred = starIds.has(k);
-  });
+  for (const row of data) {
+    row.read = flag(LS_READ, row.id, readIds);
+    row.starred = flag(LS_STAR, row.id, starIds);
+  }
 }
 
 export function freshness(rows, now = Date.now()) {

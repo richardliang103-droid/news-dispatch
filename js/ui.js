@@ -1,5 +1,5 @@
 import { TICKER_NAMES, tickerStyle, fetchNews, fetchEvents, fetchEventsFallback, fetchDigests,
-         freshness,
+         freshness, isReadingKey,
          persistReadState, persistStarredState, applyLocalState } from "./db.js";
 import { groupByTheme, groupByOverlayWithFallback } from "./clustering.js";
 
@@ -285,7 +285,7 @@ function openRow(el) {
   window.open(r.url, "_blank");
   if (r.read) return;
   r.read = true;
-  persistReadState(DATA);
+  persistReadState([r.id]);
   renderAll();
 }
 
@@ -293,7 +293,7 @@ function toggleStar(id) {
   const r = DATA.find(d => d.id === id);
   if (!r) return;
   r.starred = !r.starred;
-  persistStarredState(DATA);
+  persistStarredState(id, r.starred);
   renderAll();
 }
 
@@ -302,15 +302,25 @@ function selectTicker(tk) { state.ticker = tk; renderAll(); }
 function markAllRead() {
   if (state.loading || state.error) return;
   const hits = searchHitSet();
-  const ids = DATA.filter(r => matches(r, hits)).map(r => r.id);
-  if (!ids.length) return;
-  ids.forEach(id => { const r = DATA.find(d => d.id === id); if (r) r.read = true; });
-  persistReadState(DATA);
+  const matching = DATA.filter(r => matches(r, hits));
+  if (!matching.length) return;
+  for (const row of matching) row.read = true;
+  persistReadState(matching.map(row => row.id));
   renderAll();
 }
 
 // ── 事件綁定 ──
 function bindEvents() {
+  window.addEventListener("storage", event => {
+    if (!isReadingKey(event.key) || state.loading || state.error) return;
+    applyLocalState(DATA);
+    renderAll();
+  });
+  window.addEventListener("news:fuse-ready", () => {
+    if (state.loading || state.error || !DATA.length || fuseInstance) return;
+    initFuse();
+    if (state.search) renderAll();
+  });
   document.getElementById("groups").addEventListener("click", e => {
     const s = e.target.closest(".star");
     if (s) { e.stopPropagation(); toggleStar(+s.dataset.star); return; }
