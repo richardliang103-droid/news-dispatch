@@ -269,11 +269,17 @@ html[data-theme="dark"] .err-banner{background:#2A1010;border-color:#633;color:#
 
 <!-- ES Module 入口 — Fuse.js 作為全域暴露，Supabase 作為 UMD -->
 <script type="module">
-  // Fuse.js 的 ESM 模組不會自動掛到 window，手動掛載供 ui.js 使用
-  import Fuse from "https://cdn.jsdelivr.net/npm/fuse.js@7.0.0/dist/fuse.min.mjs";
-  window.Fuse = Fuse;
-  // 載入主應用模組
-  import("./js/ui.js");
+  import("https://cdn.jsdelivr.net/npm/fuse.js@7.0.0/dist/fuse.min.mjs")
+    .then(m => {
+      window.Fuse = m.default;
+      window.dispatchEvent(new Event("news:fuse-ready"));
+    })
+    .catch(() => console.warn("搜尋套件離線，使用一般搜尋"));
+  import("./js/ui.js").catch(() => {
+    document.getElementById("update-time").textContent = "載入失敗，請重新整理";
+    document.getElementById("errBanner").classList.add("show");
+    document.getElementById("retryBtn").onclick = () => location.reload();
+  });
 </script>
 </body>
 </html>

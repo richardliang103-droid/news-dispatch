@@ -59,7 +59,7 @@ export async function fetchNews(category) {
   const { data, error } = await supabase
     .from("news")
     // Select only fields rendered by the dashboard; avoid transferring unused columns.
-    .select("id,source_type,ticker,title,url,source,theme,published,read,starred")
+    .select("id,source_type,ticker,title,url,source,theme,published")
     .eq("source_type", srcType)
     .order("published", { ascending: false })
     .limit(200);
@@ -75,8 +75,8 @@ export async function fetchNews(category) {
     theme: r.theme || "其他",
     time: fmtTime(r.published),
     ts: r.published ? new Date(r.published).getTime() : 0,
-    read: r.read || false,
-    starred: r.starred || false,
+    read: false,
+    starred: false,
   }));
 }
 
@@ -162,24 +162,7 @@ export async function fetchEventsFallback() {
   }
 }
 
-// ── Supabase 寫入操作 ──
-export async function setRead(id, value) {
-  const { error } = await supabase.from("news").update({ read: value }).eq("id", id);
-  if (error) console.warn("setRead Supabase 寫入失敗:", error);
-}
-
-export async function setStarred(id, value) {
-  const { error } = await supabase.from("news").update({ starred: value }).eq("id", id);
-  if (error) console.warn("setStarred Supabase 寫入失敗:", error);
-}
-
-export async function markAllReadRemote(ids) {
-  if (!ids.length) return;
-  const { error } = await supabase.from("news").update({ read: true }).in("id", ids);
-  if (error) console.warn("markAllRead Supabase 寫入失敗:", error);
-}
-
-// ── localStorage 本地持久化（Supabase 寫入失敗時的備援） ──
+// 只在目前瀏覽器保存閱讀狀態。
 const LS_READ = "ns-read-ids";
 const LS_STAR = "ns-star-ids";
 
@@ -188,34 +171,47 @@ function storedIdSet(key) {
   catch (e) { return new Set(); }
 }
 
-function writeIdSet(key, ids) {
-  try { localStorage.setItem(key, JSON.stringify([...ids])); } catch (e) {}
+// One key per article avoids a read/modify/write race between tabs.
+// Explicit 0 overrides favorites saved in the older aggregate list.
+function persist(key, id, enabled) {
+  try { localStorage.setItem(key + ":" + id, enabled ? "1" : "0"); }
+  catch { console.warn("無法保存本機閱讀狀態"); }
 }
 
-export function persistReadState(data) {
-  const ids = storedIdSet(LS_READ);
-  for (const d of data) {
-    const k = String(d.id);
-    if (d.read) ids.add(k); else ids.delete(k);
-  }
-  writeIdSet(LS_READ, ids);
+function flag(key, id, legacy) {
+  let value;
+  try { value = localStorage.getItem(key + ":" + id); }
+  catch { return legacy.has(String(id)); }
+  return value == null ? legacy.has(String(id)) : value === "1";
 }
 
-export function persistStarredState(data) {
-  const ids = storedIdSet(LS_STAR);
-  for (const d of data) {
-    const k = String(d.id);
-    if (d.starred) ids.add(k); else ids.delete(k);
-  }
-  writeIdSet(LS_STAR, ids);
+export function persistReadState(ids) {
+  for (const id of ids) persist(LS_READ, id, true);
+}
+
+export function persistStarredState(id, enabled) {
+  persist(LS_STAR, id, enabled);
+}
+
+export function isReadingKey(key) {
+  return key === null || [LS_READ, LS_STAR].some(k => key === k || key.startsWith(k + ":"));
 }
 
 export function applyLocalState(data) {
   const readIds = storedIdSet(LS_READ);
   const starIds = storedIdSet(LS_STAR);
-  data.forEach(d => {
-    const k = String(d.id);
-    if (readIds.has(k)) d.read = true;
-    if (starIds.has(k)) d.starred = true;
+  for (const row of data) {
+    row.read = flag(LS_READ, row.id, readIds);
+    row.starred = flag(LS_STAR, row.id, starIds);
+  }
+}
+
+export function freshness(rows, now = Date.now()) {
+  const latest = Math.max(0, ...rows.map(r => r.ts).filter(Number.isFinite));
+  if (!latest) return "無新聞時間";
+  const fmt = new Intl.DateTimeFormat("zh-TW", {
+    timeZone: "Asia/Taipei", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", hourCycle: "h23"
   });
+  return "最新新聞 " + fmt.format(latest) + (now - latest > 86400000 ? "（逾 24 小時）" : "");
 }

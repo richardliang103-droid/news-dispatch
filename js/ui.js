@@ -1,5 +1,5 @@
 import { TICKER_NAMES, tickerStyle, fetchNews, fetchEvents, fetchEventsFallback, fetchDigests,
-         setRead as dbSetRead, setStarred as dbSetStarred, markAllReadRemote,
+         freshness, isReadingKey,
          persistReadState, persistStarredState, applyLocalState } from "./db.js";
 import { groupByTheme, groupByOverlayWithFallback } from "./clustering.js";
 
@@ -285,8 +285,7 @@ function openRow(el) {
   window.open(r.url, "_blank");
   if (r.read) return;
   r.read = true;
-  persistReadState(DATA);
-  dbSetRead(r.id, true);
+  persistReadState([r.id]);
   renderAll();
 }
 
@@ -294,25 +293,34 @@ function toggleStar(id) {
   const r = DATA.find(d => d.id === id);
   if (!r) return;
   r.starred = !r.starred;
-  persistStarredState(DATA);
-  dbSetStarred(id, r.starred);
+  persistStarredState(id, r.starred);
   renderAll();
 }
 
 function selectTicker(tk) { state.ticker = tk; renderAll(); }
 
-async function markAllRead() {
+function markAllRead() {
+  if (state.loading || state.error) return;
   const hits = searchHitSet();
-  const ids = DATA.filter(r => matches(r, hits)).map(r => r.id);
-  if (!ids.length) return;
-  ids.forEach(id => { const r = DATA.find(d => d.id === id); if (r) r.read = true; });
-  persistReadState(DATA);
+  const matching = DATA.filter(r => matches(r, hits));
+  if (!matching.length) return;
+  for (const row of matching) row.read = true;
+  persistReadState(matching.map(row => row.id));
   renderAll();
-  await markAllReadRemote(ids);
 }
 
 // ── 事件綁定 ──
 function bindEvents() {
+  window.addEventListener("storage", event => {
+    if (!isReadingKey(event.key) || state.loading || state.error) return;
+    applyLocalState(DATA);
+    renderAll();
+  });
+  window.addEventListener("news:fuse-ready", () => {
+    if (state.loading || state.error || !DATA.length || fuseInstance) return;
+    initFuse();
+    if (state.search) renderAll();
+  });
   document.getElementById("groups").addEventListener("click", e => {
     const s = e.target.closest(".star");
     if (s) { e.stopPropagation(); toggleStar(+s.dataset.star); return; }
@@ -364,21 +372,30 @@ function bindEvents() {
 }
 
 // ── 主要載入流程 ──
+let requestId = 0;
 async function loadNews() {
+  const current = ++requestId;
+  const category = state.category;
+  const stamp = document.getElementById("update-time");
+  stamp.textContent = "載入中…";
   state.loading = true;
   state.error = false;
   document.getElementById("errBanner").classList.remove("show");
   renderSkeleton();
 
   try {
-    DATA = await fetchNews(state.category);
-    applyLocalState(DATA);
+    const rows = await fetchNews(category);
+    if (current !== requestId) return;
 
     // 每日 AI 摘要（僅股市類別；載入失敗回空物件，不影響新聞）
-    DIGESTS = state.category === "stock" ? await fetchDigests() : {};
+    const digests = category === "stock" ? await fetchDigests() : {};
 
     // 載入事件分類（優先 Supabase news_events 表，fallback 到 events.json）
     const eventsMap = await fetchEvents() || await fetchEventsFallback();
+    if (current !== requestId) return;
+    DATA = rows;
+    DIGESTS = digests;
+    applyLocalState(DATA);
     if (eventsMap) {
       for (const r of DATA) {
         const ev = eventsMap[String(r.id)];
@@ -406,8 +423,8 @@ async function loadNews() {
 
     // 更新時間
     const now = new Date();
-    document.getElementById("update-time").textContent =
-      `更新於 ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    stamp.textContent = freshness(DATA);
+    stamp.title = "頁面讀取於 " + now.toLocaleString("zh-TW") + "。收藏和已讀只保存在此瀏覽器";
     document.getElementById("date-sub").textContent =
       `${now.getMonth() + 1}/${now.getDate()} 週${['日', '一', '二', '三', '四', '五', '六'][now.getDay()]}`;
     document.getElementById("date-when").textContent =
@@ -416,6 +433,8 @@ async function loadNews() {
     state.loading = false;
     renderAll();
   } catch (e) {
+    if (current !== requestId) return;
+    stamp.textContent = "載入失敗";
     console.error("Supabase fetch error:", e);
     state.loading = false;
     state.error = true;
