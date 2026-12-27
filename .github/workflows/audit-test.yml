@@ -1,0 +1,81 @@
+name: News audit SQL
+on:
+  pull_request:
+    paths: [news-audit.sql, .github/workflows/audit-test.yml]
+  push:
+    branches: [main]
+    paths: [news-audit.sql, .github/workflows/audit-test.yml]
+permissions:
+  contents: read
+jobs:
+  synthetic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test against isolated PostgreSQL fixtures
+        run: |
+          set -euo pipefail
+          sudo systemctl start postgresql
+          sudo -u postgres psql -X -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE anon;
+          CREATE ROLE authenticated;
+          CREATE TABLE news(source_type text, published timestamptz, ingested_at timestamptz);
+          CREATE TABLE news_events(article_id int);
+          CREATE TABLE daily_digest(digest_date date);
+          INSERT INTO news VALUES ('tech', now()-interval '3 days', now());
+          ALTER TABLE news ENABLE ROW LEVEL SECURITY;
+          CREATE POLICY readers ON news FOR SELECT TO anon USING (true);
+          GRANT SELECT ON news TO anon;
+          GRANT UPDATE(published) ON news TO authenticated;
+          SQL
+          sudo -u postgres psql -X -v ON_ERROR_STOP=1 -At -F $'\t' < news-audit.sql > results
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          rows = {}
+          for line in Path('results').read_text(encoding='utf-8').splitlines():
+              section, item, raw = line.split('\t', 2)
+              rows[(section, item)] = json.loads(raw)
+
+          anon = rows[('grants', 'news:anon')]
+          assert anon['relation_exists'] is True and anon['role_exists'] is True
+          assert anon['rls_enabled'] is True and anon['bypass_rls'] is False
+          assert anon['can_read_columns'] is True and anon['update_granted'] is False
+          assert anon['insert_granted'] is False and anon['delete_granted'] is False
+
+          auth = rows[('grants', 'news:authenticated')]
+          assert auth['can_read_columns'] is False and auth['update_granted'] is True
+
+          policy = rows[('policies', 'news:SELECT:PERMISSIVE:anon')]
+          assert policy['policies'] == 1
+
+          fresh = rows[('news_freshness', 'tech')]
+          assert fresh['articles'] == 1 and fresh['older_than_24h'] is True
+          assert fresh['unparseable_published'] == 0
+
+          assert rows[('ingestion_columns', 'news.ingested_at')]['column_name'] == 'ingested_at'
+          PY
+          # Verify text published column with malformed values does not abort the query.
+          sudo -u postgres psql -X -v ON_ERROR_STOP=1 <<'SQL'
+          ALTER TABLE news ALTER COLUMN published TYPE text USING published::text;
+          INSERT INTO news VALUES ('stock', '', now()), ('stock', 'not-a-date', now());
+          SQL
+          sudo -u postgres psql -X -v ON_ERROR_STOP=1 -At -F $'\t' < news-audit.sql > results_text
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          rows = {}
+          for line in Path('results_text').read_text(encoding='utf-8').splitlines():
+              section, item, raw = line.split('\t', 2)
+              rows[(section, item)] = json.loads(raw)
+
+          stock = rows[('news_freshness', 'stock')]
+          assert stock['articles'] == 2
+          assert stock['unparseable_published'] == 2
+          assert stock['newest_publication_taipei'] is None
+          PY
